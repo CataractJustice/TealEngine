@@ -13,6 +13,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 file(GLOB_RECURSE
 SUBDIR_SOURCES
+CONFIGURE_DEPENDS
 DevTools/*.cpp
 FileSystem/*.cpp 
 GameNode/*.cpp 

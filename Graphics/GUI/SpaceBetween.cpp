@@ -6,7 +6,7 @@ namespace TealEngine
 	void SpaceBetween::updateChildrenTransform() 
 	{
 		GameNodeGUI* parent = this->getParentOfType<GameNodeGUI>();
-		auto children = parent->findChildsByType<GameNodeGUI>();
+		auto children = parent->findChildrenByType<GameNodeGUI>();
 		float childrenPixelWidth = 0.0f;
 		float thisPixelWidth = parent->getTransform().getWidth().inPixels(parent->getTransform());
 		for(const auto& child : children) 

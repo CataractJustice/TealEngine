@@ -1,6 +1,6 @@
 #include "ShadersManager.h"
 #include "NlohmannJson/json.hpp"
-#include "FileSystem/loadStrFromFile.h"
+#include "ShaderSource.h"
 #include <fstream>
 #include <GL/glew.h>
 using Json = nlohmann::json;
@@ -21,11 +21,13 @@ namespace TealEngine
 			Kirino::Shader& frag = shaders[fragPath.string()];
 			if(vert.getId() == 0) 
 			{
-				vert.compile(loadStrFromFile(vertPath).c_str(), GL_VERTEX_SHADER);
+				const std::string vertSource = loadShaderSource(vertPath);
+				vert.compile(vertSource.c_str(), GL_VERTEX_SHADER);
 			}
 			if(frag.getId() == 0) 
 			{
-				frag.compile(loadStrFromFile(fragPath).c_str(), GL_FRAGMENT_SHADER);
+				const std::string fragSource = loadShaderSource(fragPath);
+				frag.compile(fragSource.c_str(), GL_FRAGMENT_SHADER);
 			}
 			Kirino::ShaderProgram& program = loadedResources[shaderJson.key()];
 			program.link(vert.getId(), frag.getId());

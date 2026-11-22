@@ -28,6 +28,7 @@ namespace TealEngine {
 		static GameNode* selectedNode;
 
 		GameNode* sceneNode = nullptr;
+		void sleepInactiveComponentsRecursive();
 		
 		std::set<std::string> tags = std::set<std::string>();
 		unsigned short activeMButtonsMask = 0;
@@ -69,7 +70,9 @@ namespace TealEngine {
 		void attachComponent(Component* component);
 		//detaches components if they attached to anything and attaches them to this node
 		void attachComponents(const std::initializer_list<Component*>& component);
-		//detaches component if component is attachet to this node, else throws an error
+			// Detaches a component owned by this node.
+			void detachComponent(Component* component);
+			// Compatibility alias for detachComponent().
 		void dettachComponent(Component* component);
 		template<class T>
 		//returns all components of given type
@@ -109,8 +112,9 @@ namespace TealEngine {
 		}
 
 		//returns length of path from root node to this node
-		unsigned short getHierarchyDepth();
-		//updates hierarcy depth of all child nodes
+		unsigned short getHierarchyDepth() const;
+		void updateChildrenHierarchyDepths();
+		// Compatibility alias for updateChildrenHierarchyDepths().
 		void updateChildrenHierarcyDepths();
 
 		//returns parent node, returns nullptr if node is an orphan
@@ -119,13 +123,15 @@ namespace TealEngine {
 		//adds child node
 		virtual GameNode* addChild(GameNode* node);
 		//calls addChild in a loop for every vector element
+		virtual void addChildren(const std::initializer_list<GameNode*>& nodes);
+		// Compatibility alias for addChildren().
 		virtual void addChilds(const std::initializer_list<GameNode*>& nodes);
 		//removes given child if it is a child of this node, else throws an error
 		virtual void removeChild(GameNode* node);
 
 		//returns every child node of given type
 		template<typename T>
-		std::vector<T*> findChildsByType(bool childsOfChilds = false) 
+		std::vector<T*> findChildrenByType(bool includeDescendants = false)
 		{
 			std::vector<T*> res;
 			for (GameNode* node : childNodes)
@@ -133,14 +139,20 @@ namespace TealEngine {
 				if (dynamic_cast<T*>(node))
 					res.push_back((T*)node);
 
-				if (childsOfChilds)
+				if (includeDescendants)
 				{
-					std::vector<T*> childsOfChild = node->findChildsByType<T>(true);
-					if (childsOfChild.size() > 0)
-						res.insert(res.end(), childsOfChild.begin(), childsOfChild.end());
+					std::vector<T*> descendantMatches = node->findChildrenByType<T>(true);
+					if (!descendantMatches.empty())
+						res.insert(res.end(), descendantMatches.begin(), descendantMatches.end());
 				}
 			}
 			return res;
+		}
+
+		template<typename T>
+		std::vector<T*> findChildsByType(bool childsOfChilds = false)
+		{
+			return findChildrenByType<T>(childsOfChilds);
 		}
 
 		//gets parent if parent is of type T, else throws an error
@@ -150,11 +162,17 @@ namespace TealEngine {
 			T* castedParent = dynamic_cast<T*>(parent);
 			return castedParent;
 		}
-		//returns all child nodes
+		// Returns direct child nodes.
+		std::vector<GameNode*> getChildren();
+		// Compatibility alias for getChildren().
 		std::vector<GameNode*> getChilds();
-		//returns childs, childs of childs an so on in a single vector
+		// Returns all descendants in hierarchy order.
+		std::vector<GameNode*> getAllChildren();
+		// Compatibility alias for getAllChildren().
 		std::vector<GameNode*> getAllChilds();
-		//returns childs with matching name
+		// Returns direct children with a matching name.
+		std::vector<GameNode*> findChildrenByName(const std::string& name);
+		// Compatibility alias for findChildrenByName().
 		std::vector<GameNode*> findChildsByName(std::string name);
 		//node is active only if active property is true for it and all of its parents
 		//use .getActiveThis to get this exact node activity property
@@ -165,7 +183,7 @@ namespace TealEngine {
 		inline bool getActiveThis() const { return this->active; };
 		//events:
 
-		//enables/disables node, calls onSleep or onAwake for components
+		//Enables or disables the node; lifecycle callbacks run during the next update.
 		virtual void setActive(bool active);
 		//called when parent changes
 		virtual void onParentChange();

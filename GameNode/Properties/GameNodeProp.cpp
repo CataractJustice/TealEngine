@@ -1,79 +1,86 @@
 #include "GameNodeProp.h"
 #include "GameNode/Component.h"
-namespace TealEngine 
+
+namespace TealEngine
 {
 	GameNodeProp::GameNodeProp(GameNode** nodePtr)
 	{
-		this->propptr = nodePtr;
+		propptr = nodePtr;
 	}
-	
-	Json GameNodeProp::get() 
+
+	Json GameNodeProp::get()
 	{
 		Json json;
-		if(this->valueref<GameNode*>() == nullptr) 
-		{
+		GameNode* node = valueref<GameNode*>();
+		if (!node || !GameNode::isValidNode(node) || !ownerComp)
 			return json;
-		}
-		if(GameNode::isValidNode(this->valueref<GameNode*>()) == false) return json;
-		json["path"] = this->ownerComp->getParent()->getRelativeIndexPathTo(this->valueref<GameNode*>());
+
+		GameNode* ownerNode = ownerComp->getParent();
+		if (!ownerNode)
+			return json;
+
+		json["path"] = ownerNode->getRelativeIndexPathTo(node);
 		return json;
 	}
-	void GameNodeProp::set(const Json& json) 
+
+	void GameNodeProp::set(const Json& json)
 	{
-		const auto& it = json.find("path");
-		if(it == json.cend()) 
+		const auto pathIt = json.find("path");
+		if (pathIt == json.cend() || !ownerComp)
 		{
-			this->valueref<GameNode*>() = nullptr;
+			valueref<GameNode*>() = nullptr;
 			return;
 		}
-		std::vector<int>path = it->get<std::vector<int>>();
-		GameNode* nodeIt = this->ownerComp->getParent();
-		for(auto i : path) 
+
+		GameNode* node = ownerComp->getParent();
+		if (!node)
 		{
-			if(i == -1) 
-			{
-				nodeIt = nodeIt->getParent();
-			}
-			else 
-			{
-				nodeIt = nodeIt->getChildByIndex(i);
-			}
-			if(nodeIt == nullptr) break;
+			valueref<GameNode*>() = nullptr;
+			return;
 		}
-		this->valueref<GameNode*>() = nodeIt;
- 	}
-	bool GameNodeProp::display(const char* label) 
+
+		const std::vector<int> path = pathIt->get<std::vector<int>>();
+		for (int index : path)
+		{
+			if (!node)
+				break;
+
+			if (index == -1)
+				node = node->getParent();
+			else
+				node = node->getChildByIndex(index);
+		}
+
+		valueref<GameNode*>() = node;
+	}
+
+	bool GameNodeProp::display(const char* label)
 	{
 		GameNode* node = nullptr;
-		if(propptr) 
+		if (propptr && GameNode::isValidNode(valueref<GameNode*>()))
+			node = valueref<GameNode*>();
+
+		if (node)
 		{
-			if(GameNode::isValidNode(valueref<GameNode*>())) 
-			{
-				node = valueref<GameNode*>();
-			}
-		}
-		
-		if(node) 
-		{
-			ImGui::Text("%s", node->getName().c_str());	
-			if(ImGui::IsMouseDoubleClicked(0) && ImGui::IsItemClicked(0)) 
-			{
+			ImGui::Text("%s", node->getName().c_str());
+			if (ImGui::IsMouseDoubleClicked(0) && ImGui::IsItemClicked(0))
 				GameNode::setSelectedNode(node);
-			}
-		} 
-		else 
+		}
+		else
 		{
 			ImGui::Text("%s %s", "<Drop node here>", label);
 		}
-		if(ImGui::BeginDragDropTarget()) 
+
+		if (ImGui::BeginDragDropTarget())
 		{
-			if(const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("GameNode")) 
+			if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("GameNode"))
 			{
-				this->valueref<GameNode*>() = *((GameNode**)payload->Data);
+				valueref<GameNode*>() = *static_cast<GameNode**>(payload->Data);
 				return true;
 			}
 			ImGui::EndDragDropTarget();
 		}
+
 		return false;
 	}
 }

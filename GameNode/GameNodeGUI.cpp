@@ -61,7 +61,7 @@ namespace TealEngine
 
 	void GameNodeGUI::onWindowMousePress(unsigned short button) 
 	{
-		if(!active) return;
+		if(!getActive()) return;
 		glm::vec2 mpos = Input::Mouse::getMousePos();
 		if(
 		mpos.x > getTransform().getLeft().inPixels(transform) &&
@@ -75,7 +75,7 @@ namespace TealEngine
 	}
 	void GameNodeGUI::onWindowMouseRelease(unsigned short button) 
 	{
-		if(!active) return;
+		if(!getActive()) return;
 		glm::vec2 mpos = Input::Mouse::getMousePos();
 		if(
 		mpos.x > getTransform().getLeft().inPixels(transform) &&
@@ -89,7 +89,7 @@ namespace TealEngine
 	}
 	void GameNodeGUI::redraw()
 	{
-		if(!active) return;
+		if(!getActive()) return;
 		unsigned int wpx = this->transform.getWidth().inPixels(this->transform);
 		unsigned int hpx = this->transform.getHeight().inPixels(this->transform);
 
@@ -156,7 +156,8 @@ namespace TealEngine
 		if(clear) glClear(GL_COLOR_BUFFER_BIT);
 		for(Component* c : components) 
 		{
-			c->GUIRender();
+			if (c->isActive())
+				c->GUIRender();
 		}
 		componentsFB.unbind();
 		oldXPixels = xpx;

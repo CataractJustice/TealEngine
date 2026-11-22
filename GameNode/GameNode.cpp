@@ -10,7 +10,30 @@
 #include "Editor/Actions/NodeCreateAction.h"
 #include "Editor/Actions/NodeDeleteAction.h"
 #include "Core.h"
+#include <algorithm>
+#include <stdexcept>
 namespace TealEngine {
+
+	namespace
+	{
+		unsigned int gameNodeUpdateAllDepth = 0;
+
+		class GameNodeUpdateAllScope
+		{
+		public:
+			const bool isOutermost;
+
+			GameNodeUpdateAllScope()
+				: isOutermost(gameNodeUpdateAllDepth++ == 0)
+			{
+			}
+
+			~GameNodeUpdateAllScope()
+			{
+				gameNodeUpdateAllDepth--;
+			}
+		};
+	}
 
 	std::unordered_set<GameNode*> GameNode::allNodes = std::unordered_set<GameNode*>(8192);
 	std::map<std::string, std::set<GameNode*>> GameNode::tagged = std::map<std::string, std::set<GameNode*>>();
@@ -63,7 +86,7 @@ namespace TealEngine {
 		else
 			hierarchyDepth = 0;
 
-		updateChildrenHierarcyDepths();
+		updateChildrenHierarchyDepths();
 
 		onParentChange();
 	}
@@ -117,38 +140,47 @@ namespace TealEngine {
 		for (auto& component : components)
 			attachComponent(component);
 	}
-	void GameNode::dettachComponent(Component* component) 
+	void GameNode::detachComponent(Component* component)
 	{
-		if (component->getParent() == this) 
-		{
-			onComponentRemove(component, this);
-			int i = 0;
-			for(auto c : components) 
-			{
-				if(c == component) break;
-				i++;
-			}
-			components.erase(components.begin() + i);
-			component->parent = nullptr;
-		}
-		else
-		{
-			throw "tried to remove component from a node to whitch it does not belong";
-		}
+		if (!component)
+			throw std::invalid_argument("Cannot detach a null component.");
+		if (component->getParent() != this)
+			throw std::invalid_argument("Component does not belong to this node.");
+
+		onComponentRemove(component, this);
+		const auto componentIt = std::find(components.begin(), components.end(), component);
+		if (componentIt == components.end())
+			throw std::logic_error("Component parent and component list are inconsistent.");
+
+		const int removedIndex = static_cast<int>(componentIt - components.begin());
+		components.erase(componentIt);
+		for (std::size_t i = static_cast<std::size_t>(removedIndex); i < components.size(); ++i)
+			components[i]->index = static_cast<int>(i);
+		component->parent = nullptr;
 	}
 
-	unsigned short GameNode::getHierarchyDepth()
+	void GameNode::dettachComponent(Component* component)
+	{
+		detachComponent(component);
+	}
+
+	unsigned short GameNode::getHierarchyDepth() const
 	{
 		return hierarchyDepth;
 	}
 
-	void GameNode::updateChildrenHierarcyDepths() 
+	void GameNode::updateChildrenHierarchyDepths()
 	{
 		for(GameNode* child : this->childNodes) 
 		{
 			child->hierarchyDepth = this->hierarchyDepth + 1;
-			child->updateChildrenHierarcyDepths();
+			child->updateChildrenHierarchyDepths();
 		}
+	}
+
+	void GameNode::updateChildrenHierarcyDepths()
+	{
+		updateChildrenHierarchyDepths();
 	}
 
 	GameNode* GameNode::addChild(GameNode* node)
@@ -163,30 +195,36 @@ namespace TealEngine {
 
 	void GameNode::addChilds(const std::initializer_list<GameNode*>& nodes)
 	{
-		for (auto& node : nodes) this->addChild(node);
+		addChildren(nodes);
+	}
+
+	void GameNode::addChildren(const std::initializer_list<GameNode*>& nodes)
+	{
+		for (GameNode* node : nodes)
+			addChild(node);
 	}
 
 	void GameNode::removeChild(GameNode* node)
 	{
-		if (node->getParent() == this) 
-		{
-			int i = 0;
-			for(auto child : childNodes) 
-			{
-				if(child == node) break;
-				i++;
-			}
-			this->childNodes.erase(childNodes.begin() + i);
-			onChildRemove(node, this);
-			node->setParent(nullptr);
-		}
-		else
-		{
-			throw "tried to remove child from a node to whitch it does not belong";
-		}
+		if (!node)
+			throw std::invalid_argument("Cannot remove a null child.");
+		if (node->getParent() != this)
+			throw std::invalid_argument("Child does not belong to this node.");
+
+		const auto childIt = std::find(childNodes.begin(), childNodes.end(), node);
+		if (childIt == childNodes.end())
+			throw std::logic_error("Parent and child lists are inconsistent.");
+
+		const int removedIndex = static_cast<int>(childIt - childNodes.begin());
+		childNodes.erase(childIt);
+		for (std::size_t i = static_cast<std::size_t>(removedIndex); i < childNodes.size(); ++i)
+			childNodes[i]->hierarchyIndex = static_cast<int>(i);
+		onChildRemove(node, this);
+		node->hierarchyIndex = -1;
+		node->setParent(nullptr);
 	}
 
-	std::vector<GameNode*> GameNode::getChilds()
+	std::vector<GameNode*> GameNode::getChildren()
 	{
 		std::vector<GameNode*> n;
 		for (GameNode* node : childNodes)
@@ -196,19 +234,34 @@ namespace TealEngine {
 		return n;
 	}
 
+	std::vector<GameNode*> GameNode::getChilds()
+	{
+		return getChildren();
+	}
+
 	std::vector<GameNode*> GameNode::getAllChilds()
+	{
+		return getAllChildren();
+	}
+
+	std::vector<GameNode*> GameNode::getAllChildren()
 	{
 		std::vector<GameNode*> n;
 		for (GameNode* node : childNodes)
 		{
 			n.push_back(node);
-			std::vector<GameNode*> childChildNodes = node->getAllChilds();
+			std::vector<GameNode*> childChildNodes = node->getAllChildren();
 			n.insert(n.end(), childChildNodes.begin(), childChildNodes.end());
 		}
 		return n;
 	}
 
 	std::vector<GameNode*> GameNode::findChildsByName(std::string name)
+	{
+		return findChildrenByName(name);
+	}
+
+	std::vector<GameNode*> GameNode::findChildrenByName(const std::string& name)
 	{
 		std::vector<GameNode*> res;
 		for (GameNode* node : childNodes)
@@ -225,19 +278,10 @@ namespace TealEngine {
 	{
 		return parent;
 	}
-	bool GameNode::getActive() const { return active && (getParent() ? getParent()->getActive() : true); }
+	bool GameNode::getActive() const { return active && (!parent || parent->getActive()); }
 	//events:
 	void GameNode::setActive(bool active) 
 	{
-		if(active && !this->active)
-			for (Component* comp : components)
-				if (comp->getActive())
-					comp->onAwake();
-		else
-			if(!active && this->active)
-				for (Component* comp : components)
-					if (comp->getActive())
-						comp->onSleep();
 		this->active = active;
 	}
 	void GameNode::onParentChange() 
@@ -247,38 +291,76 @@ namespace TealEngine {
 	};
 	void GameNode::update()
 	{
-		if (!active) return;
-		for (Component* comp : components)
-			if(comp->getActive()) 
+		const std::vector<Component*> componentsToUpdate = components;
+		for (Component* comp : componentsToUpdate)
+		{
+			if (!Component::isValidComponent(comp) || comp->getParent() != this)
+				continue;
+
+			if (comp->isActive())
 			{
 				if(!comp->isOnAttachCallbackHasBeenCalled()) 
 				{
 					comp->onAttach();
 					comp->cancelOnAttachCallback();
 				}
-				comp->update();
-				comp->editorUpdate();
+
+				comp->awakeIfActive();
+				if (comp->isActive())
+				{
+					comp->update();
+					if (comp->isActive())
+						comp->editorUpdate();
+				}
 			}
+		}
+
+		if (gameNodeUpdateAllDepth == 0)
+		{
+			for (Component* comp : componentsToUpdate)
+				if (Component::isValidComponent(comp) && comp->getParent() == this)
+					comp->sleepIfInactive();
+		}
 	};
+
+	void GameNode::sleepInactiveComponentsRecursive()
+	{
+		const std::vector<Component*> componentsToCheck = components;
+		for (Component* comp : componentsToCheck)
+			if (Component::isValidComponent(comp) && comp->getParent() == this)
+				comp->sleepIfInactive();
+
+		const std::vector<GameNode*> childNodesToCheck = childNodes;
+		for (GameNode* node : childNodesToCheck)
+			if (GameNode::isValidNode(node) && node->getParent() == this)
+				node->sleepInactiveComponentsRecursive();
+	}
 
 	void GameNode::updateAll()
 	{
-		if (!active) return;
+		GameNodeUpdateAllScope updateScope;
 		//recursive update all the child nodes
-		for (GameNode* node : childNodes)
+		const std::vector<GameNode*> childNodesToUpdate = childNodes;
+		for (GameNode* node : childNodesToUpdate)
 		{
-			node->updateAll();
+			if (GameNode::isValidNode(node) && node->getParent() == this)
+				node->updateAll();
 		}
 		//update this node
-		this->update();
+		if (getActive())
+			this->update();
+
+		if (updateScope.isOutermost)
+			sleepInactiveComponentsRecursive();
 	}
 
 	void GameNode::editorUpdate() 
 	{
-		if(!active) return;
+		if (!getActive()) return;
 		for(Component* component : components) 
 		{
-			component->editorUpdate();
+			if (component->isActive())
+				component->editorUpdate();
 		}
 	}
 
@@ -338,10 +420,10 @@ namespace TealEngine {
 
 	void GameNode::onCollision(const Collision& collision, bool eventDown, bool eventUp) 
 	{
-		if (!active) return;
+		if (!getActive()) return;
 		for (Component* comp : components) 
 		{
-			if (comp->getActive())
+			if (comp->isActive())
 				comp->onCollision(collision);
 		}
 
@@ -359,10 +441,10 @@ namespace TealEngine {
 
 	void GameNode::GUIRender()
 	{
-		if (!active) return;
+		if (!getActive()) return;
 		for (Component* comp : components)
 		{
-			if (comp->getActive())
+			if (comp->isActive())
 				comp->GUIRender();
 		}
 
@@ -374,20 +456,20 @@ namespace TealEngine {
 
 	void GameNode::onClick(unsigned short button)
 	{
-		if (!active) return;
+		if (!getActive()) return;
 		for (Component* comp : components)
 		{
-			if (comp->getActive())
+			if (comp->isActive())
 				comp->onClick(button);
 		}
 	}
 
 	void GameNode::onMouseRelease(unsigned short button)
 	{
-		if (!active) return;
+		if (!getActive()) return;
 		for (Component* comp : components)
 		{
-			if (comp->getActive())
+			if (comp->isActive())
 				comp->onMouseRelease(button);
 		}
 		if(this->activeMButtonsMask & (1 << button)) 
@@ -398,10 +480,10 @@ namespace TealEngine {
 
 	void GameNode::onMousePress(unsigned short button)
 	{
-		if (!active) return;
+		if (!getActive()) return;
 		for (Component* comp : components)
 		{
-			if (comp->getActive())
+			if (comp->isActive())
 				comp->onMousePress(button);
 		}
 		this->activeMButtonsMask |= 1 << button;
@@ -409,10 +491,10 @@ namespace TealEngine {
 
 	void GameNode::onWindowMouseRelease(unsigned short button)
 	{
-		if (!active) return;
+		if (!getActive()) return;
 		for (Component* comp : components)
 		{
-			if (comp->getActive())
+			if (comp->isActive())
 				comp->onWindowMouseRelease(button);
 		}
 
@@ -425,11 +507,11 @@ namespace TealEngine {
 
 	void GameNode::onWindowMousePress(unsigned short button)
 	{
-		if (!active) return;
+		if (!getActive()) return;
 		auto componentsTemp = components;
 		for (Component* comp : componentsTemp)
 		{
-			if (comp->getActive())
+			if (comp->isActive())
 				comp->onWindowMousePress(button);
 		}
 		auto childNodesTemp = childNodes;
@@ -441,10 +523,10 @@ namespace TealEngine {
 
 	void GameNode::imGuiRender(const std::string& windowName)
 	{
-		if (!active) return;
+		if (!getActive()) return;
 		for (Component* comp : components)
 		{
-			if (comp->getActive())
+			if (comp->isActive())
 				comp->imGuiRender(windowName);
 		}
 
@@ -456,11 +538,11 @@ namespace TealEngine {
 
 	void GameNode::postProcess(unsigned int unlitColor, unsigned int litColor, unsigned int position, unsigned int normal, unsigned int specular, unsigned int light, FrameBuffer* frameBuffer)
 	{
-		if (!active) return;
+		if (!getActive()) return;
 		for (Component* comp : components)
 		{
 			glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-			if (comp->getActive())
+			if (comp->isActive())
 				comp->postProcess(unlitColor, litColor, position, normal, specular, light, frameBuffer);
 		}
 
@@ -649,7 +731,7 @@ namespace TealEngine {
 		}
 		for(Component* deletedComp : deletedComponents) 
 		{
-			this->dettachComponent(deletedComp);
+			this->detachComponent(deletedComp);
 			delete deletedComp;
 		}
 	}
@@ -752,12 +834,12 @@ namespace TealEngine {
 
 	GameNode* GameNode::getChildByIndex(int index) 
 	{
-		if(index >= this->childNodes.size()) return nullptr;
+		if(index < 0 || index >= static_cast<int>(this->childNodes.size())) return nullptr;
 		return this->childNodes[index];
 	}
 	Component* GameNode::getComponentByIndex(int index) 
 	{
-		if(index >= this->components.size()) return nullptr;
+		if(index < 0 || index >= static_cast<int>(this->components.size())) return nullptr;
 		return this->components[index];
 	}
 	

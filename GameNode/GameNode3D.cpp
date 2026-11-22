@@ -6,6 +6,7 @@
 #include "libs/glm/gtc/type_ptr.hpp"
 #include <fstream>
 #include "Core.h"
+#include "Graphics/Shapes/Line3D.h"
 using namespace glm;
 
 namespace TealEngine
@@ -104,5 +105,34 @@ namespace TealEngine
 	{
 		this->transformProp->display("Transform");
 		GameNode::displayProps();
+	}
+
+	void GameNode3D::update() 
+	{
+		GameNode::update();
+		if(GameNode::getSelectedNode() == this) 
+		{
+			const Transform& t = getWorldTransform();
+			Core::shapesRenderer.pushShape(Line3D(
+				t.getPosition(),
+				t.getPosition() + t.right(),
+				glm::vec4(1.0f, 0.0f, 0.0f, 1.0f),
+				0.1f
+			));
+
+			Core::shapesRenderer.pushShape(Line3D(
+				t.getPosition(),
+				t.getPosition() + t.up(),
+				glm::vec4(0.0f, 1.0f, 0.0f, 1.0f),
+				0.1f
+			));
+
+			Core::shapesRenderer.pushShape(Line3D(
+				t.getPosition(),
+				t.getPosition() + t.forward(),
+				glm::vec4(0.0f, 0.0f, 1.0f, 1.0f),
+				0.1f
+			));
+		}
 	}
 }

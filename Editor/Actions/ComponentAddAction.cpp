@@ -12,7 +12,7 @@ namespace TealEngine
 	void ComponentAddAction::undo() 
 	{
 		this->componentJson = component->toJson();
-		this->component->getParent()->dettachComponent(component);
+		this->component->getParent()->detachComponent(component);
 		delete component;
 	}
 

@@ -3,7 +3,7 @@
 #include "Graphics/Mesh/MeshRenderer.h"
 #include "Graphics/Mesh/MeshRendererInstanced.h"
 #include "FrameBuffer/FrameBuffer.h"
-#include "Graphics/Light/Light.h"
+#include "Graphics/Light/ILight.h"
 #include "Kirino/TextureBindings.h"
 #include "Kirino/UBOBindings.h"
 #include "Kirino/StateColletion.h"

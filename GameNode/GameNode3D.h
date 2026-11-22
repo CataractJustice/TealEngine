@@ -36,6 +36,8 @@ namespace TealEngine
 
 		virtual void setRelativeTransform(const Transform& transform);
 
+		virtual void update() override;
+
 		Json toJson() override;
 		void displayProps() override;
 	};

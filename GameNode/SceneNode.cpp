@@ -11,7 +11,7 @@ namespace TealEngine
 		{
 			onComponentAdd(c, child);
 		}
-		for(GameNode* node : child->getChilds()) 
+		for(GameNode* node : child->getChildren()) 
 		{
 			onChildAdd(node, child);
 		}
@@ -28,7 +28,7 @@ namespace TealEngine
 		{
 			onComponentRemove(c, child);
 		}
-		for(GameNode* node : child->getChilds()) 
+		for(GameNode* node : child->getChildren()) 
 		{
 			onChildRemove(node, child);
 		}
@@ -83,30 +83,60 @@ namespace TealEngine
 
 	void SceneNode::update() 
 	{
-		for(Component* c : fullSceneComponentList) 
+		const std::vector<Component*> sceneComponents(
+			fullSceneComponentList.begin(),
+			fullSceneComponentList.end()
+		);
+		const std::vector<Component*> updateComponents(
+			updateCallbackList.begin(),
+			updateCallbackList.end()
+		);
+
+		for (Component* c : sceneComponents)
 		{
-			if(!c->isOnAttachCallbackHasBeenCalled()) 
+			if (Component::isValidComponent(c) && c->isActive() &&
+				!c->isOnAttachCallbackHasBeenCalled())
 			{
 				c->onAttach();
 				c->cancelOnAttachCallback();
 			}
 		}
-		for(Component* c : updateCallbackList) 
+
+		for (Component* c : sceneComponents)
+			if (Component::isValidComponent(c))
+				c->awakeIfActive();
+
+		for (Component* c : updateComponents)
 		{
-			if(!c->isOnAttachCallbackHasBeenCalled()) 
+			if (!Component::isValidComponent(c) || !c->isActive())
+				continue;
+
+			if (!c->isOnAttachCallbackHasBeenCalled())
 			{
 				c->onAttach();
 				c->cancelOnAttachCallback();
 			}
-			c->update();
+
+			c->awakeIfActive();
+			if (c->isActive())
+				c->update();
 		}
+
+		for (Component* c : sceneComponents)
+			if (Component::isValidComponent(c))
+				c->sleepIfInactive();
 	}
 
 	void SceneNode::editorUpdate() 
 	{
-		for(Component* c : editorUpdateCallbackList) 
+		const std::vector<Component*> editorComponents(
+			editorUpdateCallbackList.begin(),
+			editorUpdateCallbackList.end()
+		);
+		for (Component* c : editorComponents)
 		{
-			c->editorUpdate();
+			if (Component::isValidComponent(c) && c->isActive())
+				c->editorUpdate();
 		}
 	}
 
@@ -114,7 +144,8 @@ namespace TealEngine
 	{
 		for(Component* c : onWindowResizeCallbackList) 
 		{
-			c->onWindowResize(width, height);
+			if (c->isActive())
+				c->onWindowResize(width, height);
 		}
 	}
 
@@ -122,14 +153,16 @@ namespace TealEngine
 	{
 		for(Component* c : onHostPeerConnectCallbackList) 
 		{
-			c->onHostPeerConnect(peerInfo);
+			if (c->isActive())
+				c->onHostPeerConnect(peerInfo);
 		}
 	};
 	void SceneNode::onHostPeerDisconnect(PeerInfo& peerInfo) 
 	{
 		for(Component* c : onHostPeerConnectCallbackList) 
 		{
-			c->onHostPeerDisconnect(peerInfo);
+			if (c->isActive())
+				c->onHostPeerDisconnect(peerInfo);
 		}
 	};
 	void SceneNode::onHostPeerPacket(const NetworkId& componentId, PeerInfo& peerInfo, const void* data, int size) 
@@ -140,28 +173,32 @@ namespace TealEngine
 		if(it2 == it->second.cend()) return;
 		for(Component* c : it2->second) 
 		{
-			c->onHostPeerPacket(peerInfo, data, size);
+			if (c->isActive())
+				c->onHostPeerPacket(peerInfo, data, size);
 		}
 	};
 	void SceneNode::onClientConnect() 
 	{
 		for(Component* c : onClientConnectCallbackList) 
 		{
-			c->onClientConnect();
+			if (c->isActive())
+				c->onClientConnect();
 		}
 	};
 	void SceneNode::onClientConnectFail() 
 	{
 		for(Component* c : onClientConnectFailCallbackList) 
 		{
-			c->onClientConnectFail();
+			if (c->isActive())
+				c->onClientConnectFail();
 		}
 	};
 	void SceneNode::onClientDisconnect() 
 	{
 		for(Component* c : onClientDisconnectCallbackList) 
 		{
-			c->onClientDisconnect();
+			if (c->isActive())
+				c->onClientDisconnect();
 		}
 	};
 	void SceneNode::onClientPacket(const NetworkId& componentId, const void* data, int size) 
@@ -172,7 +209,8 @@ namespace TealEngine
 		if(it2 == it->second.cend()) return;
 		for(Component* c : it2->second) 
 		{
-			c->onClientPacket(data, size);
+			if (c->isActive())
+				c->onClientPacket(data, size);
 		}
 	};
 
@@ -180,28 +218,32 @@ namespace TealEngine
 	{
 		for(Component* c : this->onKeyPressCallbackList) 
 		{
-			c->onKeyPress(key);
+			if (c->isActive())
+				c->onKeyPress(key);
 		}
 	}
 	void SceneNode::onKeyRelease(unsigned int key) 
 	{
 		for(Component* c : this->onKeyReleaseCallbackList) 
 		{
-			c->onKeyRelease(key);
+			if (c->isActive())
+				c->onKeyRelease(key);
 		}
 	}
 	void SceneNode::onKeyRepeat(unsigned int key) 
 	{
 		for(Component* c : this->onKeyRepeatCallbackList) 
 		{
-			c->onKeyRepeat(key);
+			if (c->isActive())
+				c->onKeyRepeat(key);
 		}
 	}
 	void SceneNode::onChar(unsigned int key) 
 	{
 		for(Component* c : this->onCharCallbackList) 
 		{
-			c->onChar(key);
+			if (c->isActive())
+				c->onChar(key);
 		}
 	}
 

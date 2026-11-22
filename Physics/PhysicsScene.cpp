@@ -1,6 +1,13 @@
 #include "PhysicsScene.h"
+#include "Bodies/RigidBody.h"
+#include <cstdint>
 namespace TealEngine {
 	const unsigned int maskSize = 64;
+	namespace
+	{
+		std::uint64_t nextCollisionContactId = 1;
+	}
+
 	void PhysicsScene::addCollider(Collider* collider) 
 	{
 		if(collider->collidesWithMask) 
@@ -44,10 +51,16 @@ namespace TealEngine {
 			{
 				for(const std::pair<Collision, Collision>& collpair : collPairVector) 
 				{
+					Collision collisionA = collpair.first;
+					Collision collisionB = collpair.second;
+					if (nextCollisionContactId == 0)
+						++nextCollisionContactId;
+					collisionA.contactId = collisionB.contactId = nextCollisionContactId++;
+
 					//if first collides with second and second is collidable by first
-					if(collpair.first.collider->collidesWithMask & collpair.second.collider->collidableByMask) collisions.push(collpair.first);
+					if(collisionA.collider->collidesWithMask & collisionB.collider->collidableByMask) collisions.push(collisionA);
 					//if second collides with first and first is collidable by second
-					if(collpair.second.collider->collidesWithMask & collpair.first.collider->collidableByMask) collisions.push(collpair.second);
+					if(collisionB.collider->collidesWithMask & collisionA.collider->collidableByMask) collisions.push(collisionB);
 				}
 			}
 		}
@@ -116,6 +129,7 @@ namespace TealEngine {
 
 	void PhysicsScene::collisionsFlush() 
 	{
+		RigidBody::beginCollisionStep();
 		while (!collisions.empty()) 
 		{
 			Collision coll = collisions.top();

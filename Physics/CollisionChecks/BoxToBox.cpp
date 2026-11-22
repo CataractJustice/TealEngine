@@ -1,165 +1,125 @@
 #include "Physics/CollisionSolver.h"
 #include "GameNode/GameNode3D.h"
-#include "Core.h"
 
-namespace TealEngine 
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+
+namespace TealEngine
 {
+	namespace
+	{
+		struct OrientedBox
+		{
+			glm::vec3 center;
+			std::array<glm::vec3, 3> axes;
+			glm::vec3 halfExtents;
+		};
+
+		OrientedBox makeOrientedBox(const BoxCollider& collider, const Transform& transform)
+		{
+			const glm::vec3 localMin = glm::min(collider.from, collider.to);
+			const glm::vec3 localMax = glm::max(collider.from, collider.to);
+			const glm::vec3 localCenter = (localMin + localMax) * 0.5f;
+			const glm::vec3 localHalfExtents = (localMax - localMin) * 0.5f;
+			const glm::vec3 scale = glm::abs(transform.getScale());
+			const glm::mat4& rotation = transform.getRotationMatrix();
+
+			OrientedBox box;
+			box.center = transform.pointFromLocalToGlobal(localCenter);
+			box.halfExtents = localHalfExtents * scale;
+			for (int axis = 0; axis < 3; ++axis)
+				box.axes[axis] = glm::normalize(glm::vec3(rotation[axis]));
+			return box;
+		}
+
+		float projectRadius(const OrientedBox& box, const glm::vec3& axis)
+		{
+			return box.halfExtents.x * glm::abs(glm::dot(box.axes[0], axis))
+				+ box.halfExtents.y * glm::abs(glm::dot(box.axes[1], axis))
+				+ box.halfExtents.z * glm::abs(glm::dot(box.axes[2], axis));
+		}
+
+		glm::vec3 supportPoint(const OrientedBox& box, const glm::vec3& direction)
+		{
+			glm::vec3 point = box.center;
+			for (int axis = 0; axis < 3; ++axis)
+			{
+				const float projection = glm::dot(box.axes[axis], direction);
+				if (projection > 1e-6f)
+					point += box.axes[axis] * box.halfExtents[axis];
+				else if (projection < -1e-6f)
+					point -= box.axes[axis] * box.halfExtents[axis];
+			}
+			return point;
+		}
+	}
+
 	std::pair<Collision, Collision> CollisionSolver::BoxToBox(BoxCollider* bca, BoxCollider* bcb)
 	{
-		Collision colla, collb;
-		const Transform& atransform = bca->getParentOfType<GameNode3D>()->getWorldTransform();
-		const Transform& btransform = bcb->getParentOfType<GameNode3D>()->getWorldTransform();
+		const Transform& transformA = bca->getParentOfType<GameNode3D>()->getWorldTransform();
+		const Transform& transformB = bcb->getParentOfType<GameNode3D>()->getWorldTransform();
+		const OrientedBox boxA = makeOrientedBox(*bca, transformA);
+		const OrientedBox boxB = makeOrientedBox(*bcb, transformB);
 
-		glm::vec3 apos, bpos;
-		apos = atransform.getPosition();
-		bpos = btransform.getPosition();
+		float minimumOverlap = std::numeric_limits<float>::max();
+		glm::vec3 normal(1.0f, 0.0f, 0.0f);
+		bool separated = false;
 
-		glm::vec3 ainblimits[2] = { glm::vec3(INFINITY), glm::vec3(-INFINITY) };
-		glm::vec3 binalimits[2] = { glm::vec3(INFINITY), glm::vec3(-INFINITY) };
-
-		glm::vec3 acorner;
-		glm::vec3 bcorner;
-
-		glm::vec3 afrom = bca->from * atransform.getScale();
-		glm::vec3 ato = bca->to * atransform.getScale();
-		glm::vec3 afromtemp = afrom;
-
-		afrom = glm::min(afrom, ato);
-		ato = glm::max(afromtemp, ato);
-
-		glm::vec3 bfrom = bcb->from* btransform.getScale();
-		glm::vec3 bto = bcb->to * btransform.getScale();
-		glm::vec3 bfromtemp = bfrom;
-
-		bfrom = glm::min(bfrom, bto);
-		bto = glm::max(bfromtemp, bto);
-
-		for (int i = 0; i < 2; i++)
+		auto testAxis = [&](const glm::vec3& candidate)
 		{
-			for (int j = 0; j < 2; j++)
+			const float axisLengthSquared = glm::dot(candidate, candidate);
+			if (axisLengthSquared < 1e-10f)
+				return true;
+
+			const glm::vec3 axis = candidate / std::sqrt(axisLengthSquared);
+			const float overlap = projectRadius(boxA, axis)
+				+ projectRadius(boxB, axis)
+				- glm::abs(glm::dot(boxA.center - boxB.center, axis));
+			if (overlap < minimumOverlap)
 			{
-				for (int k = 0; k < 2; k++)
-				{
-					acorner.x = i ? afrom.x : ato.x;
-					acorner.y = j ? afrom.y : ato.y;
-					acorner.z = k ? afrom.z : ato.z;
-
-					bcorner.x = i ? bfrom.x : bto.x;
-					bcorner.y = j ? bfrom.y : bto.y;
-					bcorner.z = k ? bfrom.z : bto.z;
-
-					glm::vec3 ainbc = atransform.pointFromLocalToTransform(acorner, btransform, true);
-					glm::vec3 binac = btransform.pointFromLocalToTransform(bcorner, atransform, true);
-
-					for (int l = 0; l < 3; l++)
-					{
-						if (ainbc[l] < ainblimits[0][l])
-						{
-							ainblimits[0][l] = ainbc[l];
-						}
-						if (ainbc[l] > ainblimits[1][l])
-						{
-							ainblimits[1][l] = ainbc[l];
-						}
-
-						if (binac[l] < binalimits[0][l])
-						{
-							binalimits[0][l] = binac[l];
-						}
-						if (binac[l] > binalimits[1][l])
-						{
-							binalimits[1][l] = binac[l];
-						}
-					}
-				}
+				minimumOverlap = overlap;
+				normal = glm::dot(boxA.center - boxB.center, axis) < 0.0f ? -axis : axis;
 			}
-		}
-
-		glm::vec3 depths[2][2];
-
-		depths[0][0] = binalimits[1] - afrom;
-		depths[0][1] = ato - binalimits[0];
-		depths[1][0] = ainblimits[1] - bfrom;
-		depths[1][1] = bto - ainblimits[0];
-		glm::ivec3 minind = glm::ivec3(0);
-		for (int i = 0; i < 2; i++)
-			for (int j = 0; j < 2; j++)
-				for (int k = 0; k < 3; k++)
-					if ((depths[i][j][k] < depths[minind.x][minind.y][minind.z]))
-						minind = glm::ivec3(i, j, k);
-		float depth = depths[minind.x][minind.y][minind.z];
-		//x - collider
-		//y - sign
-		//z - normal
-		glm::vec3 localnormal = glm::vec3((minind.z == 0) ? 1.0f : 0.0f, (minind.z == 1) ? 1.0f : 0.0f, (minind.z == 2) ? 1.0f : 0.0f) * (minind.y ? -1.0f : 1.0f);
-
-		glm::vec3 normal = (minind.x ? (btransform.pointFromLocalToGlobal(localnormal, true) - btransform.getPosition()) : (atransform.pointFromLocalToGlobal(localnormal, true) - atransform.getPosition()));
-
-		//glm::vec3 cornerpos = (bbfacecorners[minind.z][minind.y][1 - minind.x] + (minind.x ? apos : bpos));
-		//glm::vec3 planepos = cornerpos + normal * depth;
-		glm::vec3 fallbackPos = (
-			btransform.pointFromLocalToGlobal((glm::max(ainblimits[0], bfrom) + glm::min(ainblimits[1], bto)) * 0.5f, true) + 
-			atransform.pointFromLocalToGlobal((glm::max(binalimits[0], afrom) + glm::min(binalimits[1], ato)) * 0.5f, true)
-		) * 0.5f;
-
-		int collisionCorners = 0;
-		glm::vec3 pos = glm::vec3(0.0f);
-
-		for (int i = 0; i < 2; i++)
-		{
-			for (int j = 0; j < 2; j++)
+			if (overlap < 0.0f)
 			{
-				for (int k = 0; k < 2; k++)
-				{
-					acorner.x = i ? afrom.x : ato.x;
-					acorner.y = j ? afrom.y : ato.y;
-					acorner.z = k ? afrom.z : ato.z;
-
-					bcorner.x = i ? bfrom.x : bto.x;
-					bcorner.y = j ? bfrom.y : bto.y;
-					bcorner.z = k ? bfrom.z : bto.z;
-
-					glm::vec3 ainbc = atransform.pointFromLocalToTransform(acorner, btransform, true);
-					glm::vec3 binac = btransform.pointFromLocalToTransform(bcorner, atransform, true);
-
-					if(ainbc.x > bfrom.x && ainbc.y > bfrom.y && ainbc.z > bfrom.z && ainbc.x < bto.x && ainbc.y < bto.y && ainbc.z < bto.z)
-					{
-						collisionCorners++;
-						pos += atransform.pointFromLocalToGlobal(acorner, true);
-					}
-					if(binac.x > afrom.x && binac.y > afrom.y && binac.z > afrom.z && binac.x < ato.x && binac.y < ato.y && binac.z < ato.z)
-					{
-						collisionCorners++;
-						pos += btransform.pointFromLocalToGlobal(bcorner, true);
-					}
-				}
+				separated = true;
+				return false;
 			}
-		}
+			return true;
+		};
 
-		if(collisionCorners)
+		for (int i = 0; i < 3 && !separated; ++i)
+			testAxis(boxA.axes[i]);
+		for (int i = 0; i < 3 && !separated; ++i)
+			testAxis(boxB.axes[i]);
+		for (int i = 0; i < 3 && !separated; ++i)
 		{
-			pos /= (float)collisionCorners;
+			for (int j = 0; j < 3 && !separated; ++j)
+				testAxis(glm::cross(boxA.axes[i], boxB.axes[j]));
 		}
-		else 
-		{
-			pos = fallbackPos;
-		}
-		
 
-		colla.collidedWith = bcb;
-		colla.collider = bca;
-		colla.depth = depth;
-		colla.normal = normal * (minind.x ? -1.0f : 1.0f);
-		colla.pos = pos;
-		colla.relativePos = colla.pos - apos;
+		const glm::vec3 positionA = (supportPoint(boxA, -normal) + supportPoint(boxB, normal)) * 0.5f;
+		const glm::vec3 originA = transformA.getPosition();
+		const glm::vec3 originB = transformB.getPosition();
 
-		collb.collidedWith = bca;
-		collb.collider = bcb;
-		collb.depth = depth;
-		collb.normal = -colla.normal;
-		collb.pos = pos;
-		collb.relativePos = collb.pos - bpos;
+		Collision collisionA{};
+		collisionA.collider = bca;
+		collisionA.collidedWith = bcb;
+		collisionA.pos = positionA;
+		collisionA.relativePos = positionA - originA;
+		collisionA.normal = normal;
+		collisionA.depth = minimumOverlap;
 
-		return { colla, collb };
+		Collision collisionB{};
+		collisionB.collider = bcb;
+		collisionB.collidedWith = bca;
+		collisionB.pos = positionA;
+		collisionB.relativePos = positionA - originB;
+		collisionB.normal = -normal;
+		collisionB.depth = minimumOverlap;
+
+		return { collisionA, collisionB };
 	}
 }

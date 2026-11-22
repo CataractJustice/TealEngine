@@ -1,12 +1,114 @@
 #include "RigidBody.h"
 #include "GameNode/ComponentProp.h"
+#include "GameNode/GameNode3D.h"
+#include "Physics/Colliders/BoxCollider.h"
+#include "Physics/Colliders/SphereCollider.h"
 #include "libs/glm/gtc/type_ptr.hpp"
-#include "Core.h"
+
+#include <cmath>
+#include <bit>
+#include <cstdint>
+#include <functional>
+#include <vector>
+
 namespace TealEngine 
 {
+	namespace
+	{
+		struct BoxMassData
+		{
+			glm::vec3 center;
+			glm::vec3 size;
+			glm::mat3 rotation;
+			float volume;
+		};
+
+		glm::mat3 diagonalMatrix(const glm::vec3& diagonal)
+		{
+			glm::mat3 matrix(0.0f);
+			matrix[0][0] = diagonal.x;
+			matrix[1][1] = diagonal.y;
+			matrix[2][2] = diagonal.z;
+			return matrix;
+		}
+
+		glm::mat3 crossProductMatrix(const glm::vec3& vector)
+		{
+			glm::mat3 matrix(0.0f);
+			matrix[0] = glm::vec3(0.0f, vector.z, -vector.y);
+			matrix[1] = glm::vec3(-vector.z, 0.0f, vector.x);
+			matrix[2] = glm::vec3(vector.y, -vector.x, 0.0f);
+			return matrix;
+		}
+
+		glm::mat3 parallelAxisTensor(float mass, const glm::vec3& offset)
+		{
+			return mass * (glm::dot(offset, offset) * glm::mat3(1.0f)
+				- glm::outerProduct(offset, offset));
+		}
+
+		std::vector<BoxMassData> getBoxMassData(GameNode3D* node, float& totalVolume)
+		{
+			std::vector<BoxMassData> boxes;
+			totalVolume = 0.0f;
+			const Transform& transform = node->getWorldTransform();
+			const glm::vec3 origin = transform.getPosition();
+			const glm::vec3 scale = glm::abs(transform.getScale());
+			for (Component* component : node->getComponents())
+			{
+				auto* box = dynamic_cast<BoxCollider*>(component);
+				if (!box)
+					continue;
+
+				const glm::vec3 localMin = glm::min(box->from, box->to);
+				const glm::vec3 localMax = glm::max(box->from, box->to);
+				const glm::vec3 size = (localMax - localMin) * scale;
+				const float volume = size.x * size.y * size.z;
+				if (!(volume > 0.0f) || !std::isfinite(volume))
+					continue;
+
+				BoxMassData data;
+				data.center = transform.pointFromLocalToGlobal((localMin + localMax) * 0.5f) - origin;
+				data.size = size;
+				data.rotation = glm::mat3(transform.getRotationMatrix());
+				data.volume = volume;
+				boxes.push_back(data);
+				totalVolume += volume;
+			}
+			return boxes;
+		}
+	}
+
+	std::set<RigidBody::CollisionContactKey> RigidBody::handledCollisionContacts;
+
+	void RigidBody::beginCollisionStep()
+	{
+		handledCollisionContacts.clear();
+	}
+
+	bool RigidBody::claimCollisionContact(const Collision& collision)
+	{
+		if (collision.contactId != 0)
+			return handledCollisionContacts.emplace(collision.contactId, 0, 0, 0, 0, 0).second;
+
+		Collider* a = collision.collider;
+		Collider* b = collision.collidedWith;
+		if (std::less<Collider*>{}(b, a))
+			std::swap(a, b);
+
+		return handledCollisionContacts.emplace(
+			0,
+			reinterpret_cast<std::uintptr_t>(a),
+			reinterpret_cast<std::uintptr_t>(b),
+			std::bit_cast<std::uint32_t>(collision.pos.x),
+			std::bit_cast<std::uint32_t>(collision.pos.y),
+			std::bit_cast<std::uint32_t>(collision.pos.z)
+		).second;
+	}
+
 	void RigidBody::setRadius(float r)
 	{
-		this->radius = r;
+		radius = glm::abs(r);
 	}
 
 	void RigidBody::setFixedRotation(bool fixed)
@@ -16,14 +118,13 @@ namespace TealEngine
 
 	void RigidBody::update()
 	{
-		//velocity += additionalVelocity;
-		//torque = newtorque;
-		additionalVelocity = glm::vec3(0.0f);
-		this->getParentOfType<GameNode3D>()->getRelativeTransform().translate(velocity);
-		if (!fixRotation && length(torque))
-			this->getParentOfType<GameNode3D>()->getRelativeTransform().globalRotate(-length(torque) * 2.0 * glm::pi<float>(), torque);
-		else
-			torque = glm::vec3(0.0f);
+		auto* node = getParentOfType<GameNode3D>();
+		if (!node)
+			return;
+
+		node->getRelativeTransform().translate(velocity);
+		if (!fixRotation && glm::dot(angularVelocity, angularVelocity) > 0.0f)
+			node->getRelativeTransform().globalRotate(glm::length(angularVelocity), glm::normalize(angularVelocity));
 		if(!useObjectLocalGravity) 
 			addVelocity(globalGravityAcceleration);
 		else
@@ -37,7 +138,6 @@ namespace TealEngine
 
 	void RigidBody::addVelocity(glm::vec3 vel)
 	{
-		//additionalVelocity += vel;
 		velocity += vel;
 	}
 
@@ -45,11 +145,11 @@ namespace TealEngine
 	{
 		switch (mode)
 		{
-		case TealEngine::RigidBody::ForceMode::IMPULSE:
-			addVelocity(force / Material().mass);
+		case ForceMode::IMPULSE:
+			addVelocity(force * getInverseMass());
 			break;
-		case TealEngine::RigidBody::ForceMode::ACCELERATION:
-			addVelocity(force / Material().mass);
+		case ForceMode::ACCELERATION:
+			addVelocity(force);
 			break;
 		default:
 			break;
@@ -58,65 +158,154 @@ namespace TealEngine
 
 	void RigidBody::addVelocityAtPos(glm::vec3 pos, glm::vec3 vel) 
 	{
-		glm::vec3 initialPointVelocity = getVelocityAtPos(pos);
-		glm::vec3 targetPointVelocity = initialPointVelocity + vel;
-
-		if (fixRotation || (vel.x == 0 && vel.y == 0 && vel.z == 0))
+		if (fixRotation)
 		{
-			//additionalVelocity += vel;
 			velocity += vel;
 			return;
 		}
 
-		glm::vec3 lv = pos - this->getParentOfType<GameNode3D>()->getWorldTransform().getPosition();
-		
-		glm::vec3 initialPointTorqueVelocity = getVelocityAtPos(pos) - getVelocity();
-		glm::vec3 newPointTorqueVelocity = initialPointTorqueVelocity + (vel - dot(vel, glm::normalize(lv)) * glm::normalize(lv)) * (1.0f - glm::exp(-glm::length(lv)/2.0f));
-
-		if(abs(glm::dot(glm::normalize(-lv), glm::normalize(newPointTorqueVelocity))) > 0.998f || (newPointTorqueVelocity.x == 0.0f && newPointTorqueVelocity.y == 0.0f && newPointTorqueVelocity.z == 0.0f))
-		{
-			//additionalVelocity += vel;
-			velocity += vel;
+		const float inverseMass = getInverseMass();
+		if (inverseMass == 0.0f)
 			return;
-		}
-	
-		if (torque.x == 0.0f && torque.y == 0.0f && torque.z == 0.0f)
-			torque = glm::normalize(glm::cross(newPointTorqueVelocity, lv)) * length(newPointTorqueVelocity);
-		else
+
+		const glm::vec3 offset = pos - getWorldCenterOfMass();
+		const glm::mat3 skew = crossProductMatrix(offset);
+		const glm::mat3 effectiveMass = inverseMass * glm::mat3(1.0f)
+			- skew * getInverseInertiaWorld() * skew;
+		const float determinant = glm::determinant(effectiveMass);
+		if (!std::isfinite(determinant) || glm::abs(determinant) < 1e-9f)
+			return;
+
+		applyImpulseAtPos(pos, glm::inverse(effectiveMass) * vel);
+	}
+
+	void RigidBody::applyImpulseAtPos(glm::vec3 pos, glm::vec3 impulse)
+	{
+		const float inverseMass = getInverseMass();
+		if (inverseMass == 0.0f)
+			return;
+
+		velocity += impulse * inverseMass;
+		if (!fixRotation)
 		{
-			glm::vec3 newTorqueAxis = glm::normalize(glm::cross(newPointTorqueVelocity, lv));
-			glm::vec3 lerpedTorqueAxis = glm::normalize(glm::normalize(newTorqueAxis) * length(vel) + glm::normalize(torque) * length(initialPointTorqueVelocity));
-			float revolutionPerimeter = glm::abs(glm::dot(lv, glm::normalize(glm::cross(glm::cross(lerpedTorqueAxis, lv), lerpedTorqueAxis))) * 2.0 * glm::pi<float>());
-			torque = lerpedTorqueAxis * length(newPointTorqueVelocity) / revolutionPerimeter;
+			const glm::vec3 offset = pos - getWorldCenterOfMass();
+			angularVelocity += getInverseInertiaWorld() * glm::cross(offset, impulse);
 		}
-
-		glm::vec3 newPointVelocity;
-
-		//additionalVelocity += targetPointVelocity - velocity - newPointTorqueVelocity;
-		velocity += targetPointVelocity - velocity - newPointTorqueVelocity;
 	}
 
 	glm::vec3 RigidBody::getVelocityAtPos(glm::vec3 pos)
 	{
 		if (fixRotation)
-			return getVelocity();
-		glm::vec3 lv = pos - this->getParentOfType<GameNode3D>()->getWorldTransform().getPosition();
-		float revolutionPerimeter = glm::abs(glm::dot(lv, glm::normalize(glm::cross(glm::cross(lv, torque), torque))) * 2.0 * glm::pi<float>());
-		glm::vec3 tvel = glm::normalize(glm::cross(lv, torque)) * length(torque) * revolutionPerimeter;
-		if (!std::isnan(tvel.x) && !std::isnan(tvel.y) && !std::isnan(tvel.z))
-		{
-			return getVelocity() + tvel;
-		}
-		else
-		{
-			return getVelocity();
-		}
-
+			return velocity;
+		return velocity + glm::cross(angularVelocity, pos - getWorldCenterOfMass());
 	}
 
 	void RigidBody::setTorque(glm::vec3 torque)
 	{
-		this->torque = torque;
+		angularVelocity = -torque;
+	}
+
+	glm::vec3 RigidBody::getTorque()
+	{
+		return -angularVelocity;
+	}
+
+	void RigidBody::setAngularVelocity(glm::vec3 value)
+	{
+		angularVelocity = value;
+	}
+
+	glm::vec3 RigidBody::getAngularVelocity() const
+	{
+		return angularVelocity;
+	}
+
+	float RigidBody::getInverseMass() const
+	{
+		return std::isfinite(material.mass) && material.mass > 0.0f
+			? 1.0f / material.mass
+			: 0.0f;
+	}
+
+	glm::vec3 RigidBody::getWorldCenterOfMass()
+	{
+		auto* node = getParentOfType<GameNode3D>();
+		if (!node)
+			return glm::vec3(0.0f);
+
+		const Transform& transform = node->getWorldTransform();
+		const glm::vec3 origin = transform.getPosition();
+		float totalVolume = 0.0f;
+		const std::vector<BoxMassData> boxes = getBoxMassData(node, totalVolume);
+
+		if (totalVolume <= 0.0f)
+			return origin;
+
+		glm::vec3 center(0.0f);
+		for (const BoxMassData& box : boxes)
+			center += box.center * (box.volume / totalVolume);
+		return origin + center;
+	}
+
+	glm::mat3 RigidBody::getInverseInertiaWorld()
+	{
+		if (fixRotation || getInverseMass() == 0.0f)
+			return glm::mat3(0.0f);
+
+		auto* node = getParentOfType<GameNode3D>();
+		if (!node)
+			return glm::mat3(0.0f);
+
+		const Transform& transform = node->getWorldTransform();
+		const glm::vec3 origin = transform.getPosition();
+		const glm::vec3 worldCenter = getWorldCenterOfMass();
+		float totalVolume = 0.0f;
+		const std::vector<BoxMassData> boxes = getBoxMassData(node, totalVolume);
+
+		glm::mat3 inertia(0.0f);
+		if (totalVolume > 0.0f)
+		{
+			for (const BoxMassData& box : boxes)
+			{
+				const float boxMass = material.mass * box.volume / totalVolume;
+				const glm::vec3 dimensions = glm::max(box.size, glm::vec3(1e-4f));
+				const glm::vec3 principalInertia(
+					boxMass * (dimensions.y * dimensions.y + dimensions.z * dimensions.z) / 12.0f,
+					boxMass * (dimensions.x * dimensions.x + dimensions.z * dimensions.z) / 12.0f,
+					boxMass * (dimensions.x * dimensions.x + dimensions.y * dimensions.y) / 12.0f
+				);
+				inertia += box.rotation * diagonalMatrix(principalInertia) * glm::transpose(box.rotation);
+				inertia += parallelAxisTensor(boxMass, box.center - (worldCenter - origin));
+			}
+		}
+		else
+		{
+			float sphereRadius = radius;
+			for (Component* component : node->getComponents())
+			{
+				if (auto* sphere = dynamic_cast<SphereCollider*>(component))
+				{
+					sphereRadius = sphere->radius * glm::max(glm::abs(transform.getScale().x),
+						glm::max(glm::abs(transform.getScale().y), glm::abs(transform.getScale().z)));
+					break;
+				}
+			}
+			const float sphereInertia = 0.4f * material.mass * glm::max(sphereRadius * sphereRadius, 1e-8f);
+			inertia = diagonalMatrix(glm::vec3(sphereInertia));
+		}
+
+		const float determinant = glm::determinant(inertia);
+		if (!std::isfinite(determinant) || determinant <= 1e-12f)
+			return glm::mat3(0.0f);
+		return glm::inverse(inertia);
+	}
+
+	float RigidBody::getEffectiveInverseMass(glm::vec3 pos, glm::vec3 direction)
+	{
+		const glm::vec3 offset = pos - getWorldCenterOfMass();
+		const glm::vec3 angularDirection = glm::cross(offset, direction);
+		return getInverseMass()
+			+ glm::dot(angularDirection, getInverseInertiaWorld() * angularDirection);
 	}
 
 	PhysicMaterial& RigidBody::Material()
@@ -124,10 +313,10 @@ namespace TealEngine
 		return material;
 	}
 
-	RigidBody::RigidBody() : velocity(0.0f), additionalVelocity(0.0f), torque(0.0f), fixRotation(false), radius(1.0f), newtorque(0.0f)
+	RigidBody::RigidBody() : velocity(0.0f), angularVelocity(0.0f), radius(1.0f), fixRotation(false)
 	{
 		this->addProp(new FloatVecProp(glm::value_ptr(velocity), 3), "Velocity");
-		this->addProp(new FloatVecProp(glm::value_ptr(newtorque), 3), "Torque");
+		this->addProp(new FloatVecProp(glm::value_ptr(angularVelocity), 3), "Angular velocity");
 		this->addProp(new BoolProp(&fixRotation), "Fix rotation");
 		this->addProp(new FloatProp(&this->material.mass), "Mass");
 		this->addProp(new FloatProp(&this->material.bouncines), "Bouncines");
@@ -138,50 +327,82 @@ namespace TealEngine
 
 	void RigidBody::onCollision(const Collision& coll)
 	{
-		Collision collision = coll;
-		collision.depth -= 0.002f;
-		RigidBody* rbody = nullptr;
-		glm::vec3 thisCollVel = getVelocityAtPos(collision.pos);
-		std::vector<RigidBody*> otherBodies = collision.collidedWith->getParent()->findComponentsByType<RigidBody>();
-		if (otherBodies.size())
+		if (!coll.collider || !coll.collidedWith || coll.depth < 0.0f)
+			return;
+
+		GameNode* node = getParent();
+		GameNode* colliderNode = coll.collider->getParent();
+		GameNode* otherNode = coll.collidedWith->getParent();
+		if (!node || node != colliderNode || !otherNode || node == otherNode)
+			return;
+
+		std::vector<RigidBody*> otherBodies = otherNode->findComponentsByType<RigidBody>();
+		RigidBody* otherBody = otherBodies.empty() ? nullptr : otherBodies.front();
+		if (!claimCollisionContact(coll))
+			return;
+
+		glm::vec3 normal = glm::normalize(coll.normal);
+		if (!std::isfinite(normal.x) || !std::isfinite(normal.y) || !std::isfinite(normal.z)
+			|| glm::dot(normal, normal) < 0.5f)
+			return;
+
+		glm::vec3 relativeVelocity = getVelocityAtPos(coll.pos)
+			- (otherBody ? otherBody->getVelocityAtPos(coll.pos) : glm::vec3(0.0f));
+		const float normalVelocity = glm::dot(relativeVelocity, normal);
+		float normalImpulse = 0.0f;
+		if (normalVelocity < 0.0f)
 		{
-			rbody = otherBodies[0];
-			glm::vec3 rbodyCollVel = rbody->getVelocityAtPos(collision.pos);
-			float ua = glm::dot(thisCollVel, -collision.normal);
-			float ub = glm::dot(rbodyCollVel, collision.normal);
-			float systemspeed = (ua - ub) / 2.0f;
-			float iv = ua - systemspeed;
-			float C = (Material().bouncines + rbody->Material().bouncines) * 0.5f;
-			float ma = Material().mass;
-			float mb = rbody->Material().mass;
-			float nv = (ma - mb - mb * C) / (ma + mb) * iv;
-			if (iv >= 0.0f)
+			const float otherInverseMass = otherBody ? otherBody->getEffectiveInverseMass(coll.pos, normal) : 0.0f;
+			const float denominator = getEffectiveInverseMass(coll.pos, normal) + otherInverseMass;
+			if (denominator > 1e-8f)
 			{
-				addVelocityAtPos(collision.pos, collision.normal * (iv - nv));
-				glm::vec3 frictionvec = glm::normalize(glm::cross(glm::cross(collision.normal, thisCollVel - rbodyCollVel), collision.normal));
-				if (!std::isnan(frictionvec.x) && !std::isnan(frictionvec.y) && !std::isnan(frictionvec.z))
+				const float restitution = otherBody
+					? glm::max(0.0f, (material.bouncines + otherBody->material.bouncines) * 0.5f)
+					: glm::max(0.0f, material.bouncines);
+				normalImpulse = -(1.0f + restitution) * normalVelocity / denominator;
+				const glm::vec3 impulse = normal * normalImpulse;
+				applyImpulseAtPos(coll.pos, impulse);
+				if (otherBody)
+					otherBody->applyImpulseAtPos(coll.pos, -impulse);
+
+				relativeVelocity = getVelocityAtPos(coll.pos)
+					- (otherBody ? otherBody->getVelocityAtPos(coll.pos) : glm::vec3(0.0f));
+				const glm::vec3 tangentVelocity = relativeVelocity - normal * glm::dot(relativeVelocity, normal);
+				const float tangentSpeed = glm::length(tangentVelocity);
+				if (tangentSpeed > 1e-6f)
 				{
-					float relativevel = dot(thisCollVel - rbodyCollVel, frictionvec);
-					addVelocityAtPos(collision.pos, -frictionvec * relativevel * (1.0f - glm::exp(-(Material().friction + rbody->Material().friction))) * 0.5f);
+					const glm::vec3 tangent = tangentVelocity / tangentSpeed;
+					const float tangentDenominator = getEffectiveInverseMass(coll.pos, tangent)
+						+ (otherBody ? otherBody->getEffectiveInverseMass(coll.pos, tangent) : 0.0f);
+					if (tangentDenominator > 1e-8f)
+					{
+						float frictionImpulse = -glm::dot(relativeVelocity, tangent) / tangentDenominator;
+						const float frictionA = 1.0f - std::exp(-glm::max(0.0f, material.friction));
+						const float frictionB = otherBody
+							? 1.0f - std::exp(-glm::max(0.0f, otherBody->material.friction))
+							: frictionA;
+						const float friction = std::sqrt(frictionA * frictionB);
+						frictionImpulse = glm::clamp(frictionImpulse, -friction * normalImpulse, friction * normalImpulse);
+						const glm::vec3 impulse = tangent * frictionImpulse;
+						applyImpulseAtPos(coll.pos, impulse);
+						if (otherBody)
+							otherBody->applyImpulseAtPos(coll.pos, -impulse);
+					}
 				}
 			}
-			
-			this->getParentOfType<GameNode3D>()->getRelativeTransform().translate(collision.depth * collision.normal * Material().mass / (rbody->Material().mass + this->Material().mass));
 		}
-		else
+
+		const float inverseMass = getInverseMass();
+		const float otherInverseMass = otherBody ? otherBody->getInverseMass() : 0.0f;
+		const float inverseMassSum = inverseMass + otherInverseMass;
+		if (inverseMassSum > 0.0f)
 		{
-			glm::vec3 frictionvec = glm::normalize(glm::cross(glm::cross(collision.normal, thisCollVel), collision.normal));
-			float normalCollVel = glm::dot(thisCollVel, -collision.normal);
-			if (normalCollVel > 0.0f)
-				addVelocityAtPos(collision.pos, normalCollVel * collision.normal * (1.0f + Material().bouncines));
-
-			float mv = glm::dot(thisCollVel, frictionvec);
-			if (!std::isnan(frictionvec.x) && !std::isnan(frictionvec.y) && !std::isnan(frictionvec.z)) 
-			{
-					addVelocityAtPos(collision.pos, -frictionvec * mv * (1.0f - glm::exp(-Material().friction)));
-			}
-
-			this->getParentOfType<GameNode3D>()->getRelativeTransform().translate(collision.depth * collision.normal);
+			const float correction = glm::max(coll.depth - 0.002f, 0.0f) * 0.8f / inverseMassSum;
+			if (auto* bodyNode = getParentOfType<GameNode3D>())
+				bodyNode->getRelativeTransform().translate(normal * correction * inverseMass);
+			if (otherBody)
+				if (auto* otherNode3D = otherBody->getParentOfType<GameNode3D>())
+					otherNode3D->getRelativeTransform().translate(-normal * correction * otherInverseMass);
 		}
 	}
 	glm::vec3 RigidBody::globalGravityAcceleration = -glm::vec3(0.0f, 0.005f, 0.0f);

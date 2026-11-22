@@ -1,4 +1,5 @@
 #version 330 core
+#include "PackedPositionCommon.glsl"
 
 layout (location = 0) in uint position;
 layout (location = 1) in uint normal;
@@ -33,19 +34,7 @@ void main()
 	TexWeight = vec3(0.0);
 	TexWeight[m] = 1.0;
 
-	const float inv8191 = 1.0 / 8191.0;
-
-	float edgeX = float(position & 63u);
-	float edgeY = float((position >> 6u) & 63u);
-	uint axis  = (position >> 12u) & 3u;
-	float foffset = float((position >> 14u) & 262143u) * inv8191;
-
-	vec3 fpos = vec3(edgeX, edgeY, edgeY);
-	fpos = mix(vec3(foffset, edgeX, edgeY), fpos, float(axis != 0u));
-	fpos = mix(fpos, vec3(edgeX, foffset, edgeY), float(axis == 1u));
-	fpos = mix(fpos, vec3(edgeX, edgeY, foffset), float(axis == 2u));
-
-	vec4 worldPos = vec4(fpos + offset, 1.0);
+	vec4 worldPos = vec4(decodePackedPosition(position) + offset, 1.0);
 	FragPos = worldPos.xyz;
 
 	gl_Position = PV * worldPos;

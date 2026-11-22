@@ -1,5 +1,6 @@
 #pragma once
 #include "libs/glm/glm.hpp"
+#include <cstdint>
 
 namespace TealEngine
 {
@@ -13,5 +14,6 @@ namespace TealEngine
 		glm::vec3 relativePos;
 		glm::vec3 normal;
 		float depth;
+		std::uint64_t contactId = 0;
 	};
 } // namespace TealEngine
