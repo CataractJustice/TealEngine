@@ -69,3 +69,8 @@ build-mingw
 .vs
 perf.data
 perf.data.old
+
+# Large binary artifacts
+Captures/
+*.AppImage
+*.rdc
