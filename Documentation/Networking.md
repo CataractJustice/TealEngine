@@ -12,7 +12,11 @@ Built on ENet (`libs/enet`).
 
 Components expose network identity (`NetworkId`) and callbacks: `onHostPeerConnect/Disconnect/Packet`, `onClientConnect/Disconnect/Packet/ConnectFail`.
 
+## Usage Model
+
+Starting and stopping a server or client is intentionally left to game modules loaded by the engine. The engine provides the networking primitives (`Client`, `Host`, `NetworkDictionary`) but does not itself call `Core::hostServer()` or `Core::connectToServer()`.
+
 ## Limitations
 
-- `Core::hostServer()` and `Core::connectToServer()` are commented out in `Core.h`; networking is not fully wired into the editor/runtime.
 - No matchmaking, encryption, or reliability guarantees beyond ENet.
+- Client/host callbacks are declared on `Component`; integration depends on the game module.

@@ -86,7 +86,7 @@ The launcher initializes `Core`, runs the main loop at 60 FPS, and shuts down on
 
 The engine is a work in progress. The following are incomplete, broken, or only partially implemented:
 
-- Networking is only partially wired up. `Core::hostServer()` and `Core::connectToServer()` are commented out in `Core.h`, and client/host callbacks are declared but not fully integrated into the editor/runtime flow.
+- Networking primitives (`Client`/`Host`) are provided for game modules to start/stop servers and clients as needed; the engine core does not manage server/client lifecycle.
 - Only a small set of built-in components ships with the engine (`Billboard`, inverse kinematics). Most gameplay functionality must be implemented by the user.
 - `ModulesCMakeLists.txt` is empty; on-the-fly module loading exists at the C++ level but is not wired into the build system by default.
 - The physics engine is custom and limited; collision coverage depends on the implemented collider pairs in `Physics/CollisionChecks/`.
